@@ -138,11 +138,12 @@
   #adminGate .btn{max-width:220px;margin:14px auto 0;display:block}
   .loading{text-align:center;color:#9a8a76;padding:30px 0;font-size:14px}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 
 <header>
-  <img class="logo" src="https://shokliang-spec.github.io/nightmarket-vendor/logo.png" alt="花園夜市" onerror="this.style.display='none'">
+  <img class="logo" src="https://vendor.gdnm.life/logo.png" alt="花園夜市" onerror="this.style.display='none'">
   <h1>花園夜市</h1>
   <div class="sub">車輛車牌登記</div>
 </header>
@@ -212,12 +213,14 @@
 <div class="page" id="pageAdmin" style="display:none">
   <div id="adminGate" class="card">
     <div style="font-size:15px;font-weight:600">管理人員登入</div>
-    <input type="text" id="adminPw" placeholder="請輸入密碼" style="-webkit-text-security:disc">
-    <button class="btn" onclick="adminLogin()">登入</button>
+    <input type="text" id="adminUser" placeholder="帳號" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <input type="password" id="adminPw" placeholder="密碼" autocomplete="current-password" style="margin-top:10px" onkeydown="if(event.key==='Enter')adminLogin()">
+    <button class="btn" id="btnAdminLogin" onclick="adminLogin()">登入</button>
     <div class="msg" id="gateMsg"></div>
   </div>
 
   <div id="adminMain" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;font-size:14px"><span id="whoName"></span><button class="del" onclick="adminLogout()">登出</button></div>
     <div class="toolbar">
       <input type="text" id="q" placeholder="搜尋車牌 / 攤名 / 司機" oninput="renderList()">
     </div>
@@ -235,7 +238,6 @@
 const SUPABASE_URL = 'https://evzqyplqbdrzikkvjtvh.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV2enF5cGxxYmRyemlra3ZqdHZoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzkzODQ2MDAsImV4cCI6MjA5NDk2MDYwMH0.6GBy9iaanu3-ghBaJGdcFRQfOuMaDtP2RouwUIgMEek';
 const TABLE = 'vehicles';
-const ADMIN_PASSWORD = '0000';
 const EXPORT_YEARS = 10;                       // 匯出時效期年數
 const NOTIFY_URL = SUPABASE_URL + '/functions/v1/notify-line';  // LINE 通知函式
 /* ======================================= */
@@ -251,6 +253,7 @@ function notifyLine(data){
   }catch(e){}
 }
 
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: window.sessionStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
 const H = { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json' };
 let spotType = 'fixed';
 let allRows = [];
@@ -349,56 +352,29 @@ async function doSubmit(){
     spot: spot,
     issuer: spotType==='temp' ? issuer : null,
     driver_name: driver,
-    driver_phone: phone
+    driver_phone: phone,
+    old_phone: oldPhone
   };
 
   try{
-    // 檢查新車牌是否已登記
-    const dupR = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?plate=eq.${plate}&select=plate,driver_name`, {headers:H});
-    const dup = await dupR.json();
-    if(dup.length > 0){
-      msg('regMsg','err',`此車牌已由「${dup[0].driver_name}」登記過。若您要換車、換牌,請在上方「舊車牌」欄填入原車牌辦理;如有問題請於營業時間至管理室洽詢`);
-      btn.disabled=false; btn.textContent='送出登記'; return;
-    }
-
-    // 有填舊車牌 → 需驗證「舊車牌 + 登記電話」相符才可換牌
-    if(oldPlate){
-      const oldR = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?plate=eq.${oldPlate}&select=id,driver_phone`, {headers:H});
-      const old = await oldR.json();
-      if(old.length === 0){
-        msg('regMsg','err','查無此舊車牌,請確認舊車牌是否正確,或洽管理人員');
-        btn.disabled=false; btn.textContent='送出登記'; return;
-      }
-      // 比對電話
-      if((old[0].driver_phone||'') !== oldPhone){
-        msg('regMsg','err','舊車牌與登記電話不符,為保障車主無法更換。如有疑問請洽管理人員');
-        btn.disabled=false; btn.textContent='送出登記'; return;
-      }
-      // 通過驗證,更新
-      const u = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?plate=eq.${oldPlate}`, {
-        method:'PATCH', headers:H, body: JSON.stringify(rec)
-      });
-      if(!u.ok) throw new Error('更新失敗 ' + u.status);
-      notifyLine({type:'change', plate:plate, oldPlate:oldPlate, stall:stall, spot:(spotType==='temp'?'臨時格・'+issuer:spot), driver:driver, phone:phone});
-      msg('regMsg','ok',`登記完成!舊車牌 ${oldPlate} 已更新為 ${plate}`);
-      clearForm(); btn.disabled=false; btn.textContent='送出登記'; return;
-    }
-
-    // 全新登記:檢查電話是否已被其他車牌登記(換牌不檢查,因同一人電話本就相同)
-    const phoneR = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?driver_phone=eq.${phone}&select=plate,driver_name`, {headers:H});
-    const phoneDup = await phoneR.json();
-    if(phoneDup.length > 0){
-      msg('regMsg','err',`此電話已登記過車牌「${phoneDup[0].plate}」,無法重複申請。如有問題請於營業時間至管理室洽詢`);
-      btn.disabled=false; btn.textContent='送出登記'; return;
-    }
-
-    // 新增
-    const r = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}`, {
-      method:'POST', headers:H, body: JSON.stringify(rec)
+    // 重複檢查、換牌驗證都在資料庫裡做，網頁讀不到別人的資料
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/register_vehicle`, {
+      method:'POST', headers:H, body: JSON.stringify({p: rec})
     });
     if(!r.ok) throw new Error('登記失敗 ' + r.status);
-    notifyLine({type:'new', plate:plate, stall:stall, spot:(spotType==='temp'?'臨時格・'+issuer:spot), driver:driver, phone:phone});
-    msg('regMsg','ok',`登記完成!車牌 ${plate} 已送出,謝謝配合`);
+    const out = await r.json();
+    if(!out.ok){
+      msg('regMsg','err',out.message);
+      btn.disabled=false; btn.textContent='送出登記'; return;
+    }
+    const spotText = spotType==='temp' ? '臨時格・'+issuer : spot;
+    if(out.type === 'change'){
+      notifyLine({type:'change', plate:plate, oldPlate:oldPlate, stall:stall, spot:spotText, driver:driver, phone:phone});
+      msg('regMsg','ok',`登記完成!舊車牌 ${oldPlate} 已更新為 ${plate}`);
+    }else{
+      notifyLine({type:'new', plate:plate, stall:stall, spot:spotText, driver:driver, phone:phone});
+      msg('regMsg','ok',`登記完成!車牌 ${plate} 已送出,謝謝配合`);
+    }
     clearForm();
   }catch(e){
     msg('regMsg','err','送出失敗,請確認網路後再試一次(' + e.message + ')');
@@ -413,21 +389,61 @@ function clearForm(){
 }
 
 /* ---------- 管理 ---------- */
-function adminLogin(){
-  if(document.getElementById('adminPw').value !== ADMIN_PASSWORD){
-    return msg('gateMsg','err','密碼錯誤');
+async function authHeaders(){
+  const ses = (await sb.auth.getSession()).data.session;
+  if(!ses){ showGate('登入已過期,請重新登入'); throw new Error('尚未登入'); }
+  return { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + ses.access_token, 'Content-Type': 'application/json' };
+}
+
+function showGate(text){
+  document.getElementById('adminMain').style.display='none';
+  document.getElementById('adminGate').style.display='block';
+  allRows = [];
+  if(text) msg('gateMsg','err',text);
+}
+
+async function adminLogin(){
+  const user = document.getElementById('adminUser').value.trim().toLowerCase();
+  const pw = document.getElementById('adminPw').value;
+  if(!user || !pw) return msg('gateMsg','err','請輸入帳號和密碼');
+  const btn = document.getElementById('btnAdminLogin');
+  btn.disabled = true;
+  try{
+    const {error} = await sb.auth.signInWithPassword({email:user+'@staff.gdnm.life', password:pw});
+    if(error) return msg('gateMsg','err', error.status===400 ? '帳號或密碼錯誤' : '登入失敗,請稍後再試');
+    if(await openAdmin()) sb.rpc('log_login',{p_app:'車輛登記'}).then(()=>{});
+  }catch(e){ msg('gateMsg','err','連線失敗,請檢查網路'); }
+  finally{ btn.disabled = false; document.getElementById('adminPw').value=''; }
+}
+
+async function openAdmin(){
+  const ses = (await sb.auth.getSession()).data.session;
+  if(!ses) return false;
+  const {data, error} = await sb.from('staff').select('display_name,role,active').eq('user_id', ses.user.id).maybeSingle();
+  if(error){ msg('gateMsg','err','連線失敗,請再試一次'); return false; }
+  if(!data || !data.active || data.role==='viewer'){
+    await sb.auth.signOut(); showGate('此帳號沒有車輛管理權限或已停用'); return false;
   }
+  document.getElementById('whoName').textContent = '登入者:' + data.display_name;
   document.getElementById('adminGate').style.display='none';
   document.getElementById('adminMain').style.display='block';
   loadAll();
+  return true;
 }
+
+async function adminLogout(){
+  await sb.auth.signOut();
+  location.reload();
+}
+openAdmin().catch(()=>{});
 
 async function loadAll(){
   allRows = [];
   let page = 0, size = 1000;
   try{
     while(true){
-      const r = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?select=*&order=created_at.desc&limit=${size}&offset=${page*size}`, {headers:H});
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?select=*&order=created_at.desc&limit=${size}&offset=${page*size}`, {headers: await authHeaders()});
+      if(!r.ok) throw new Error('HTTP ' + r.status);
       const rows = await r.json();
       allRows = allRows.concat(rows);
       if(rows.length < size) break;
@@ -491,9 +507,12 @@ function esc(s){ return (s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','
 
 async function delRow(plate){
   if(!confirm(`確定刪除車牌 ${plate}?此動作無法復原`)) return;
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?plate=eq.${plate}`, {method:'DELETE', headers:H});
-  if(r.ok){ allRows = allRows.filter(x=>x.plate!==plate); renderList(); }
-  else alert('刪除失敗,請再試一次');
+  try{
+    const h = await authHeaders(); h['Prefer'] = 'return=representation';
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE}?plate=eq.${plate}`, {method:'DELETE', headers:h});
+    if(!r.ok || !(await r.json()).length) throw new Error('HTTP ' + r.status);
+    allRows = allRows.filter(x=>x.plate!==plate); renderList();
+  }catch(e){ alert('刪除失敗,請再試一次'); }
 }
 
 /* ---------- 匯出:停車系統格式 ---------- */
