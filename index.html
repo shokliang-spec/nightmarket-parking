@@ -139,6 +139,12 @@
   .loading{text-align:center;color:#9a8a76;padding:30px 0;font-size:14px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+#fRow{width:100%;min-height:48px;padding:10px 12px;font:inherit;font-size:16px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+.nums{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px;margin-top:10px}
+.nums button{min-height:44px;border:1.5px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-size:16px;cursor:pointer}
+.nums button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+</style>
 </head>
 <body>
 
@@ -175,7 +181,10 @@
       <button type="button" id="spotTemp" onclick="setSpotType('temp')">臨時格</button>
     </div>
     <label style="margin-top:10px">格位號碼<span class="req">＊</span></label>
-    <input type="text" id="fSpot" placeholder="例:一排 5" autocomplete="off">
+    <select id="fRow" onchange="onRowChange()" aria-label="選擇排"></select>
+    <div id="spotNums" class="nums"></div>
+    <div id="spotPicked" class="hint" style="margin:8px 0 0;font-size:15px"></div>
+    <input type="text" id="fSpot" placeholder="例:住戶、辦公室" autocomplete="off" style="display:none;margin-top:10px">
     <div id="boxTemp" style="display:none">
       <label style="margin-top:10px">發位者<span class="req">＊</span></label>
       <input type="text" id="fIssuer" placeholder="請填發位者姓名" autocomplete="off">
@@ -256,6 +265,41 @@ function notifyLine(data){
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: window.sessionStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
 const H = { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json' };
 let spotType = 'fixed';
+
+/* 格位選單：排名要和格位地圖完全一致 */
+const ROW_STALLS = {'一排':32,'二排':32,'三排':32,'四排':32,'五排':32,'六排':32,'七排':32,'八排':32,'九排':32,'十排':32,'十一排':32,'十二排':32,'13排':47,'十四排':36,'15排':29,'十六排':43,'十七排':43,'十八排':44,'十九排':45,'二十排':46,'二十一排':46,'二十二排':46,'二十三排':6,'24排':5,'25排':5,'26排':5,'27排':5,'28排':5,'29排':5,'30排':5,'31排':5,'32排':5,'33排':5,'34排':5,'35排':4,'36排':7,'37排':5,'A排':32,'B排':32};
+let picked = [];
+const numText = key => { const [r,n] = key.split('|'); return r==='35排' && n==='4' ? '3.5' : n; };
+function pickedText(){
+  const g = {};
+  picked.forEach(k => { const r = k.split('|')[0]; (g[r] = g[r] || []).push(numText(k)); });
+  return Object.keys(g).map(r => `${r} ${g[r].join('、')}號`).join(';');
+}
+function onRowChange(){
+  const row = document.getElementById('fRow').value, other = row === 'other';
+  const box = document.getElementById('spotNums'), spot = document.getElementById('fSpot');
+  if(other !== (spot.style.display !== 'none')){ picked = []; spot.value = ''; }
+  spot.style.display = other ? 'block' : 'none';
+  box.innerHTML = '';
+  for(let n = 1; n <= (ROW_STALLS[row] || 0); n++){
+    const key = row + '|' + n, b = document.createElement('button');
+    b.type = 'button'; b.textContent = numText(key); b.setAttribute('aria-pressed', picked.includes(key));
+    b.onclick = () => {
+      picked = picked.includes(key) ? picked.filter(k => k !== key) : picked.concat(key);
+      b.setAttribute('aria-pressed', picked.includes(key));
+      showPicked();
+    };
+    box.appendChild(b);
+  }
+  showPicked();
+}
+function showPicked(){
+  const el = document.getElementById('spotPicked');
+  if(document.getElementById('fRow').value === 'other'){ el.textContent = ''; return; }
+  document.getElementById('fSpot').value = pickedText();
+  el.textContent = picked.length ? '已選:' + pickedText() : (document.getElementById('fRow').value ? '請點選格位號碼,可複選' : '');
+}
+document.getElementById('fRow').innerHTML = '<option value="">選擇排</option>' + Object.keys(ROW_STALLS).map(r => `<option value="${r}">${r}</option>`).join('') + '<option value="other">其他(住戶、辦公室)</option>';
 let allRows = [];
 
 function showTab(t){
@@ -307,7 +351,7 @@ function askConfirm(){
   if(!plate)  return msg('regMsg','err','請填寫車牌');
   if(plate.length < 4) return msg('regMsg','err','車牌格式不正確,請再確認');
   if(!stall)  return msg('regMsg','err','請填寫攤名');
-  if(!spot) return msg('regMsg','err','請填寫格位號碼');
+  if(!spot) return msg('regMsg','err','請選擇格位號碼');
   if(spotType==='temp' && !issuer) return msg('regMsg','err','臨時格請填寫發位者');
   if(!driver) return msg('regMsg','err','請填寫司機姓名');
   if(!/^09\d{8}$/.test(phone)) return msg('regMsg','err','電話格式不正確,須為 09 開頭共 10 碼數字');
@@ -353,7 +397,8 @@ async function doSubmit(){
     issuer: spotType==='temp' ? issuer : null,
     driver_name: driver,
     driver_phone: phone,
-    old_phone: oldPhone
+    old_phone: oldPhone,
+    stall_keys: picked
   };
 
   try{
@@ -385,6 +430,7 @@ async function doSubmit(){
 function clearForm(){
   ['fPlate','fOldPlate','fStall','fSpot','fIssuer','fDriver','fPhone','fOldPhone'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('boxOldPhone').style.display = 'none';
+  picked = []; document.getElementById('fRow').value = ''; onRowChange();
   setSpotType('fixed');
 }
 
