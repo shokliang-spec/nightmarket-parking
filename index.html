@@ -462,15 +462,17 @@ async function adminLogin(){
   finally{ btn.disabled = false; document.getElementById('adminPw').value=''; }
 }
 
+let canEditVehicles = false;
 async function openAdmin(){
   const ses = (await sb.auth.getSession()).data.session;
   if(!ses) return false;
-  const {data, error} = await sb.from('staff').select('display_name,role,active').eq('user_id', ses.user.id).maybeSingle();
+  const {data, error} = await sb.from('staff').select('display_name,active,perms').eq('user_id', ses.user.id).maybeSingle();
   if(error){ msg('gateMsg','err','連線失敗,請再試一次'); return false; }
-  if(!data || !data.active || data.role==='viewer'){
+  if(!data || !data.active || !(data.perms||[]).includes('vehicles_view')){
     await sb.auth.signOut(); showGate('此帳號沒有車輛管理權限或已停用'); return false;
   }
   document.getElementById('whoName').textContent = '登入者:' + data.display_name;
+  canEditVehicles = (data.perms||[]).includes('vehicles_edit');
   document.getElementById('adminGate').style.display='none';
   document.getElementById('adminMain').style.display='block';
   loadAll();
@@ -543,7 +545,7 @@ function renderList(){
       <td>${spotTxt}</td>
       <td>${esc(r.driver_name)}<br><span class="old">${esc(r.driver_phone)}</span></td>
       <td>${whenTxt}</td>
-      <td><button class="del" onclick="delRow('${r.plate}')">刪除</button></td>
+      <td>${canEditVehicles ? `<button class="del" onclick="delRow('${r.plate}')">刪除</button>` : ''}</td>
     </tr>`;
   }
   document.getElementById('listBox').innerHTML = html + '</table>';
